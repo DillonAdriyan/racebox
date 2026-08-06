@@ -12,7 +12,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { useSessions, type RaceSession } from '@/hooks/use-sessions';
-import type { TelemetryPoint } from '@/hooks/use-telemetry';
+import type { TelemetryPoint } from '@/types/telemetry';
+import type { DragRunResult } from '@/lib/drag-run';
 
 function formatDate(dateString: string): string {
   const date = new Date(dateString);
@@ -48,6 +49,15 @@ function getMaxGForce(telemetry: TelemetryPoint[]): string {
     ),
   );
   return maxG.toFixed(2);
+}
+
+function getBestQuarterMileEt(dragRuns: DragRunResult[]): string {
+  const times = dragRuns
+    .flatMap((run) => run.checkpoints)
+    .filter((cp) => cp.id === 'dist_402m')
+    .map((cp) => cp.timeFromLaunchSec);
+  if (times.length === 0) return '--';
+  return `${Math.min(...times).toFixed(2)}s`;
 }
 
 function SessionCard({
@@ -114,9 +124,9 @@ function SessionCard({
         <View style={styles.statDivider} />
         <View style={styles.statItem}>
           <ThemedText style={styles.statValue}>
-            {telemetry.length}
+            {getBestQuarterMileEt(session.drag_runs ?? [])}
           </ThemedText>
-          <ThemedText style={styles.statLabel}>POINTS</ThemedText>
+          <ThemedText style={styles.statLabel}>BEST 1/4 MI</ThemedText>
         </View>
       </View>
     </View>

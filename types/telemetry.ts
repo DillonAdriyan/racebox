@@ -3,10 +3,12 @@ export interface TelemetryPoint {
   timestamp: number;
   latitude: number;
   longitude: number;
-  speed_kmh: number;
-  g_force_x: number;
-  g_force_y: number;
-  g_force_z: number;
+  speed_kmh: number; // speed hasil sensor fusion (GPS Doppler + integrasi accel)
+  raw_gps_speed_kmh: number; // speed mentah dari GPS, buat perbandingan/debug
+  distance_m: number; // jarak kumulatif hasil integrasi fusion, bukan haversine lat/lng
+  g_force_x: number; // forward accel (g) -- akselerasi/pengereman
+  g_force_y: number; // lateral accel (g) -- menikung
+  g_force_z: number; // belum dipetakan, masih 0
 }
 
 // Mendefinisikan struktur tabel sesi dari Supabase

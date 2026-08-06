@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
-import type { TelemetryPoint } from './use-telemetry';
+import type { TelemetryPoint } from '@/types/telemetry';
+import type { DragRunResult } from '@/lib/drag-run';
 
 export interface RaceSession {
   id: string;
   created_at: string;
   telemetry_data: TelemetryPoint[];
+  drag_runs: DragRunResult[];
 }
 
 export function useSessions() {
@@ -43,11 +45,12 @@ export function useSessions() {
   const saveSession = useCallback(
     async (
       telemetryData: TelemetryPoint[],
+      dragRuns: DragRunResult[] = [],
     ): Promise<{ success: boolean; error?: string }> => {
       try {
         const { error } = await supabase
           .from('race_sessions')
-          .insert([{ telemetry_data: telemetryData }]);
+          .insert([{ telemetry_data: telemetryData, drag_runs: dragRuns }]);
 
         if (error) {
           return { success: false, error: error.message };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useEffect, useCallback } from 'react';
 import { StyleSheet, View, Alert, Pressable, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, {
@@ -15,12 +15,19 @@ import { useTelemetry } from '@/hooks/use-telemetry';
 import { useSessions } from '@/hooks/use-sessions';
 
 export default function RecordingScreen() {
-  const { isRecording, currentSpeed, gForce, startRecording, stopRecording } =
-    useTelemetry();
+  const {
+    isRecording,
+    currentSpeed,
+    gForce,
+    countdown,
+    falseStart,
+    activeRun,
+    completedRuns,
+    startRun,
+    cancelRun,
+    stopRecording,
+  } = useTelemetry();
   const { saveSession } = useSessions();
-
-  const [elapsedTime, setElapsedTime] = useState(0);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Animation values
   const pulseScale = useSharedValue(1);
@@ -28,11 +35,6 @@ export default function RecordingScreen() {
 
   useEffect(() => {
     if (isRecording) {
-      setElapsedTime(0);
-      timerRef.current = setInterval(() => {
-        setElapsedTime((prev) => prev + 1);
-      }, 1000);
-
       // Pulse the record button
       pulseScale.value = withRepeat(
         withSequence(
@@ -59,68 +61,56 @@ export default function RecordingScreen() {
         true,
       );
     } else {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
       pulseScale.value = withTiming(1, { duration: 200 });
       dotOpacity.value = withTiming(1, { duration: 200 });
     }
-
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-      }
-    };
   }, [isRecording, pulseScale, dotOpacity]);
 
-  const formatTime = useCallback((seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  }, []);
-
-  const handleToggleRecording = useCallback(async () => {
-    if (isRecording) {
-      const data = await stopRecording();
-      if (data.length === 0) {
-        Alert.alert('No Data', 'No telemetry data was recorded.');
-        return;
-      }
-      Alert.alert(
-        'Session Complete',
-        `Recorded ${data.length} data points. Save this session?`,
-        [
-          { text: 'Discard', style: 'destructive' },
-          {
-            text: 'Save',
-            onPress: async () => {
-              const result = await saveSession(data);
-              if (result.success) {
-                Alert.alert(
-                  'Saved',
-                  `Session with ${data.length} points saved successfully.`,
-                );
-              } else {
-                Alert.alert(
-                  'Error',
-                  result.error ?? 'Failed to save session.',
-                );
-              }
-            },
-          },
-        ],
-      );
-    } else {
-      try {
-        await startRecording();
-      } catch (err: unknown) {
-        const message =
-          err instanceof Error ? err.message : 'Failed to start recording';
-        Alert.alert('Error', message);
-      }
+  const handlePrimaryPress = useCallback(async () => {
+    if (countdown?.status === 'counting') {
+      cancelRun();
+      return;
     }
-  }, [isRecording, startRecording, stopRecording, saveSession]);
+    try {
+      await startRun();
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to start run';
+      Alert.alert('Error', message);
+    }
+  }, [countdown, cancelRun, startRun]);
+
+  const handleEndSession = useCallback(async () => {
+    const data = await stopRecording();
+    if (data.length === 0) {
+      Alert.alert('No Data', 'No telemetry data was recorded.');
+      return;
+    }
+    Alert.alert(
+      'Session Complete',
+      `Recorded ${data.length} data points, ${completedRuns.length} run(s). Save this session?`,
+      [
+        { text: 'Discard', style: 'destructive' },
+        {
+          text: 'Save',
+          onPress: async () => {
+            const result = await saveSession(data, completedRuns);
+            if (result.success) {
+              Alert.alert(
+                'Saved',
+                `Session with ${data.length} points saved successfully.`,
+              );
+            } else {
+              Alert.alert(
+                'Error',
+                result.error ?? 'Failed to save session.',
+              );
+            }
+          },
+        },
+      ],
+    );
+  }, [stopRecording, saveSession, completedRuns]);
 
   const animatedButtonStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pulseScale.value }],
@@ -141,15 +131,35 @@ export default function RecordingScreen() {
               style={[
                 styles.statusDot,
                 {
-                  backgroundColor: isRecording ? '#FF1744' : '#00E676',
+                  backgroundColor: activeRun
+                    ? '#FF1744'
+                    : isRecording
+                      ? '#FFC107'
+                      : '#00E676',
                 },
               ]}
             />
             <ThemedText style={styles.statusText}>
-              {isRecording ? 'REC' : 'READY'}
+              {activeRun ? 'RUN' : isRecording ? 'ARMED' : 'READY'}
             </ThemedText>
           </View>
         </View>
+
+        {/* Countdown / False Start Banner */}
+        {countdown && (
+          <View style={styles.countdownBanner}>
+            <ThemedText style={styles.countdownNumber}>
+              {countdown.status === 'go' ? 'GO!' : countdown.secondsRemaining}
+            </ThemedText>
+          </View>
+        )}
+        {falseStart && !countdown && !activeRun && (
+          <View style={styles.falseStartBanner}>
+            <ThemedText style={styles.falseStartText}>
+              FALSE START — {Math.abs(falseStart.reactionTimeSec).toFixed(2)}s lebih awal
+            </ThemedText>
+          </View>
+        )}
 
         {/* Speed Display */}
         <View style={styles.mainDisplay}>
@@ -165,14 +175,14 @@ export default function RecordingScreen() {
             <View style={styles.gForceItem}>
               <ThemedText style={styles.gForceLabel}>LAT G</ThemedText>
               <ThemedText style={styles.gForceValue}>
-                {gForce.x.toFixed(2)}
+                {gForce.y.toFixed(2)}
               </ThemedText>
             </View>
             <View style={styles.gForceDivider} />
             <View style={styles.gForceItem}>
               <ThemedText style={styles.gForceLabel}>LON G</ThemedText>
               <ThemedText style={styles.gForceValue}>
-                {gForce.y.toFixed(2)}
+                {gForce.x.toFixed(2)}
               </ThemedText>
             </View>
             <View style={styles.gForceDivider} />
@@ -185,19 +195,58 @@ export default function RecordingScreen() {
           </View>
         </View>
 
+        {/* Live Drag Run Checkpoints */}
+        {activeRun && (
+          <View style={styles.runPanel}>
+            <View style={styles.runPanelHeader}>
+              <View style={styles.recordingDot} />
+              <ThemedText style={styles.runPanelTitle}>
+                RUN — RT {activeRun.reactionTimeSec.toFixed(2)}s — ET{' '}
+                {activeRun.elapsedSec.toFixed(2)}s
+              </ThemedText>
+            </View>
+            {activeRun.checkpointsReached.length === 0 ? (
+              <ThemedText style={styles.runPanelHint}>
+                Menunggu checkpoint pertama...
+              </ThemedText>
+            ) : (
+              activeRun.checkpointsReached.map((cp) => (
+                <View key={cp.id} style={styles.checkpointRow}>
+                  <ThemedText style={styles.checkpointLabel}>
+                    {cp.label}
+                  </ThemedText>
+                  <ThemedText style={styles.checkpointValue}>
+                    {cp.timeFromLaunchSec.toFixed(2)}s
+                  </ThemedText>
+                  <ThemedText style={styles.checkpointSub}>
+                    {Math.round(cp.speedAtCheckpointKmh)} km/h ·{' '}
+                    {cp.maxForwardAccelG.toFixed(2)}g
+                  </ThemedText>
+                </View>
+              ))
+            )}
+          </View>
+        )}
+
         {/* Controls */}
         <View style={styles.controlsContainer}>
-          {/* Timer / Recording Indicator */}
+          {/* Timer / Status Indicator */}
           <View style={styles.timerContainer}>
-            {isRecording ? (
+            {activeRun ? (
               <>
                 <Animated.View
                   style={[styles.recordingDot, animatedDotStyle]}
                 />
-                <ThemedText style={styles.timerText}>
-                  {formatTime(elapsedTime)}
-                </ThemedText>
+                <ThemedText style={styles.timerText}>RUN IN PROGRESS</ThemedText>
               </>
+            ) : countdown ? (
+              <ThemedText style={styles.timerTextIdle}>
+                {countdown.status === 'go' ? 'HOLD ON...' : 'GET READY'}
+              </ThemedText>
+            ) : isRecording ? (
+              <ThemedText style={styles.timerTextIdle}>
+                TAP FOR NEW RUN
+              </ThemedText>
             ) : (
               <ThemedText style={styles.timerTextIdle}>
                 TAP TO START
@@ -205,22 +254,38 @@ export default function RecordingScreen() {
             )}
           </View>
 
-          {/* Record Button */}
-          <Pressable onPress={handleToggleRecording}>
+          {/* Primary Button */}
+          <Pressable
+            onPress={handlePrimaryPress}
+            disabled={countdown?.status === 'go' || !!activeRun}>
             <Animated.View
               style={[
                 styles.recordButton,
                 {
-                  backgroundColor: isRecording ? '#FF1744' : '#00E676',
-                  shadowColor: isRecording ? '#FF1744' : '#00E676',
+                  backgroundColor: countdown?.status === 'counting' ? '#FF1744' : '#00E676',
+                  shadowColor: countdown?.status === 'counting' ? '#FF1744' : '#00E676',
+                  opacity: countdown?.status === 'go' || activeRun ? 0.4 : 1,
                 },
                 isRecording && animatedButtonStyle,
               ]}>
               <ThemedText style={styles.recordButtonText}>
-                {isRecording ? 'STOP' : 'START'}
+                {countdown?.status === 'counting'
+                  ? 'CANCEL'
+                  : isRecording
+                    ? 'NEW RUN'
+                    : 'START'}
               </ThemedText>
             </Animated.View>
           </Pressable>
+
+          {/* End Session */}
+          {isRecording && !countdown && !activeRun && (
+            <Pressable onPress={handleEndSession} style={styles.endSessionLink}>
+              <ThemedText style={styles.endSessionText}>
+                End Session & Save
+              </ThemedText>
+            </Pressable>
+          )}
         </View>
       </View>
     </SafeAreaView>
@@ -333,6 +398,89 @@ const styles = StyleSheet.create({
   gForceDivider: {
     width: 1,
     backgroundColor: '#222',
+  },
+  countdownBanner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  countdownNumber: {
+    fontSize: 64,
+    fontWeight: '900',
+    color: '#FFC107',
+    fontVariant: ['tabular-nums'],
+  },
+  falseStartBanner: {
+    backgroundColor: '#3A1010',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#FF1744',
+  },
+  falseStartText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FF5252',
+    letterSpacing: 0.5,
+  },
+  endSessionLink: {
+    marginTop: 14,
+    paddingVertical: 6,
+  },
+  endSessionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#666',
+    letterSpacing: 0.5,
+    textDecorationLine: 'underline',
+  },
+  runPanel: {
+    backgroundColor: '#111111',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#2A2A2A',
+    gap: 10,
+  },
+  runPanelHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  runPanelTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#FF1744',
+    letterSpacing: 1.5,
+  },
+  runPanelHint: {
+    fontSize: 12,
+    color: '#666',
+  },
+  checkpointRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  checkpointLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    flex: 1,
+  },
+  checkpointValue: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#00E676',
+    fontVariant: ['tabular-nums'],
+    marginRight: 10,
+  },
+  checkpointSub: {
+    fontSize: 11,
+    color: '#888',
+    fontVariant: ['tabular-nums'],
   },
   controlsContainer: {
     alignItems: 'center',
